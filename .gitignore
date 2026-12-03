@@ -13,5 +13,5 @@ jhalfs*.tar
 logs*
 sources
 test-logs*
-/*SBU_DU*.report
+*.report
 chapter*.tar*

@@ -911,8 +911,6 @@ jobs:
   part4:
     needs: part3remaining
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - name: checkout
         uses: actions/checkout@v7
@@ -1311,26 +1309,4 @@ jobs:
           path: |
             build_dir.img
           key: ${{ runner.os }}-${{ github.sha }}-build_dir.img.part4
-
-      - name: git config
-        env:
-          GIT_USER_EMAIL: ${{ secrets.GIT_USER_EMAIL }}
-          GIT_USER_NAME: ${{ secrets.GIT_USER_NAME }}
-        run: |
-          git config --global user.email "$GIT_USER_EMAIL"
-          git config --global user.name "$GIT_USER_NAME"
-
-      - name: commit sbu report
-        run: |
-          pwd
-          ls -al
-          git status
-          mv -fv ./*SBU_DU*.report SBU_DU
-          git status
-          git add SBU_DU
-          git status          
-          if ! git diff --cached --quiet; then
-            git commit -m "Add SBU_DU report"
-            git push
-          fi
 
