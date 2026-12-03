@@ -8,6 +8,13 @@ privileged Docker build, save checkpoints, and test the final image with QEMU.
 The Mac needs the runner and SSH tools. Docker, Compose, QEMU, and Expect are
 installed in the Proxmox builder template.
 
+**Keep the finished image:** The Proxmox workflow exports `build_dir.img` to
+the Mac runner, where you can copy it or import it into a VM. By default, it is
+saved under `~/.local/share/lfs-proxmox/artifacts/RUN_ID-ATTEMPT/`; see
+[running the workflow](#run-the-github-actions-workflow) for the configured
+location. The GitHub-hosted workflow builds and tests the image, but its image
+upload is disabled and the image is not available as a downloadable artifact.
+
 Follow the [runner setup](#install-the-local-proxmox-runner) for a new deployment,
 or [run the workflow](#run-the-github-actions-workflow) if the runner and
 Proxmox host are already configured.
