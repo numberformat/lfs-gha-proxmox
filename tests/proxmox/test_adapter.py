@@ -172,6 +172,37 @@ class AdapterTests(unittest.TestCase):
         self.assertNotIn('must-not-run', scripts)
         self.assertEqual(client.call.call_args_list[-1].args, ('destroy', 'part2'))
 
+    def test_final_boot_gates_checkpoints_and_export(self):
+        job = dict(steps=[
+            dict(name=adapter.BOOT_TEST, run='upstream-boot-test'),
+            {'name': 'write cache build_dir.img', 'uses': 'actions/cache@v6',
+             'with': {'path': 'build_dir.img', 'key': 'final'}},
+        ])
+        for fails in (False, True):
+            client = MagicMock()
+            client.run = '123-1'
+
+            def call(op, *args, **kwargs):
+                if fails and 'expect -f scripts/image/test-boot.exp' in kwargs.get('script', ''):
+                    raise subprocess.CalledProcessError(1, 'final-boot')
+
+            client.call.side_effect = call
+            with tempfile.TemporaryDirectory() as temp, patch.object(adapter, 'upload'), \
+                    patch.object(adapter, 'artifact') as export:
+                if fails:
+                    with self.assertRaises(RuntimeError):
+                        adapter.run_stage(client, 'part4', job, 'a' * 40, Path(temp))
+                    export.assert_not_called()
+                else:
+                    adapter.run_stage(client, 'part4', job, 'a' * 40, Path(temp))
+                    self.assertEqual([c.args[2] for c in export.call_args_list],
+                                     ['image-manifest.json', 'build_dir.img'])
+            scripts = [c.kwargs['script'] for c in client.call.call_args_list if c.args[0] == 'exec']
+            self.assertIn('upstream-boot-test', scripts[0])
+            self.assertIn('prepare-image.sh', scripts[1])
+            self.assertIn('test-boot.exp', scripts[2])
+            self.assertEqual(any(c.args[0] == 'save' for c in client.call.call_args_list), not fails)
+
     def test_cache_saves_happen_after_build_not_at_cache_step(self):
         client = MagicMock()
         client.run = '123-1'

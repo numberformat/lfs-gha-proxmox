@@ -1,0 +1,59 @@
+#!/usr/bin/expect -f
+# Boot the final bytes in a disposable QEMU snapshot.
+set timeout 240
+set send_slow {1 .025}
+log_user 0
+proc abort {message} {
+    puts stderr $message
+    exit 1
+}
+proc await {pattern description} {
+    global spawn_id
+    expect {
+        -re $pattern { return $expect_out(0,string) }
+        timeout { abort "Timed out waiting for $description" }
+        eof { abort "VM exited before $description" }
+    }
+}
+proc check {command label description} {
+    global spawn_id
+    send -s -- "($command) && printf '\\nLFS_OK_%s\\n' $label || printf '\\nLFS_FAIL_%s\\n' $label\n"
+    expect {
+        -re "LFS_OK_$label" { after 300; return }
+        -re "LFS_FAIL_$label" { abort "Final image failed $description" }
+        timeout { abort "Timed out during $description" }
+        eof { abort "VM exited during $description" }
+    }
+}
+set image [lindex $argv 0]
+spawn qemu-system-x86_64 -display curses -m 512M -smp 1 -snapshot \
+    -drive file=$image,format=raw,if=virtio -machine pc,accel=tcg \
+    -nic user,model=virtio-net-pci -no-reboot
+set line [await {Password: [0-9a-f]{32}} {first-boot root credential}]
+set password [lindex $line 1]
+await {login:} {local login}
+send "root\n"
+await {Password:} {login password prompt}
+send -s "$password\n"
+unset password line
+await {New password:} {root password replacement}
+set replacement "A1[exec openssl rand -hex 20 2>@stderr]"
+send -s "$replacement\n"
+await {(Retype|Re-enter) new password:} {root password confirmation}
+send -s "$replacement\n"
+unset replacement
+await {Proceed\?} {setup confirmation}
+send "n\n"
+await {Run lfs-setup} {declined setup}
+await {# } {root shell}
+check {! systemctl is-active --quiet systemd-networkd} CONSENT {network remains off after declining setup}
+check {systemctl start systemd-networkd systemd-resolved} SERVICES {network service startup}
+check {for i in $(seq 1 45); do ip -4 route show default | grep -q default && ip -o -4 addr show scope global | grep -q ' dynamic ' && exit 0; sleep 1; done; exit 1} DHCP {IPv4 DHCP and default route}
+check {getent ahostsv4 www.linuxfromscratch.org >/dev/null} DNS {DNS resolution}
+check {python3 -c 'import urllib.request; assert urllib.request.urlopen("https://www.linuxfromscratch.org/lfs/", timeout=30).read(1)'} HTTPS {certificate-verified HTTPS}
+puts "Final image passed console, DHCP, default route, DNS and verified HTTPS checks."
+send "poweroff\n"
+expect {
+    eof { lassign [wait] pid sid err status; if {$err || $status} { abort "QEMU failed" } }
+    timeout { abort "Final image did not power off" }
+}

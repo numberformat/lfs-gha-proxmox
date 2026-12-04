@@ -126,7 +126,9 @@ scripts/proxmox/.venv/bin/python scripts/proxmox/run.py --mode build
 ```
 
 The adapter transfers a `git archive` of that commit, without Git credentials,
-and executes the six upstream stages in their existing order. Each gets a
+and executes the six upstream stages in their existing order. The
+[final image customization and boot tests](network-ready-image.md#build-and-resume)
+run inside the final stage. Each gets a
 fresh VM. The same Docker save/load, image checkpoints, build commands, test
 shortcuts, timeouts, and pseudo-terminal behavior are retained. For deployment
 purposes only:
@@ -140,8 +142,7 @@ purposes only:
   has no repository write credentials and does not publish changes.
 
 These adaptations do not edit the upstream workflow. Review the adapter when
-upstream changes the workflow. It does not add new LFS pins, fix book commands,
-or alter the upstream test policy.
+upstream changes the workflow. The fork-specific kernel, image, and boot hooks live under `scripts/image/`.
 
 The default artifact location is `~/.local/share/lfs-proxmox/artifacts/RUN-ATTEMPT`,
 outside the checkout so a later Actions checkout cannot erase the disk image.
@@ -173,14 +174,14 @@ the adapter does not silently mix old and new checkpoints or overwrite them.
    manifest before selecting the image.
 2. Transfer the raw image to a temporary path on the Proxmox host. Compare its
    SHA-256 checksum on the Mac (`shasum -a 256`) and the host (`sha256sum`).
-3. As an administrator, create a separate VM with a free ID, SeaBIOS, and no
-   network interface. The reference inspection VM used two vCPUs and 2 GiB RAM.
+3. As an administrator, create a separate VM with a free ID and SeaBIOS. Attach a VirtIO
+   Ethernet NIC to a network that provides DHCP. The reference inspection VM used two vCPUs and 2 GiB RAM.
    Import the image with `qm importdisk VMID /path/to/build_dir.img local-lvm`,
    substituting the VM ID, staged path, and storage for your host. In Proxmox,
    attach the imported disk as `virtio0`, set it first in the boot order, and
    start the VM. Remove the temporary host copy after verifying the import.
-4. Open the VM's **Console**, log in, and run `cat /etc/os-release`, `uname -r`,
-   and `ping -c 3 127.0.0.1` to check the release, kernel, and loopback.
+4. Open the VM's **Console** and follow the [first-boot guide](network-ready-image.md)
+   to set local credentials, enable DHCP, and bootstrap OpenSSH.
 
 The reference 12-job run used a local Mac monitor that checked GitHub Actions
 every 15 minutes and imported the image after success. The monitor was local

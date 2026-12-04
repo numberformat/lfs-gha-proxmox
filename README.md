@@ -19,6 +19,10 @@ Follow the [runner setup](#install-the-local-proxmox-runner) for a new deploymen
 or [run the workflow](#run-the-github-actions-workflow) if the runner and
 Proxmox host are already configured.
 
+After importing the Proxmox image, use the VGA console to set local credentials
+and approve DHCP, pinned ports bootstrap, and OpenSSH setup. Follow the
+[first-boot guide](docs/network-ready-image.md).
+
 ## Build results
 
 The baseline and 12-job builds passed. The exported 12-job image also booted
@@ -152,6 +156,30 @@ The finished disk is `build_dir.img` under
 `~/.local/share/lfs-proxmox/artifacts`. Intermediate checkpoints stay on
 Proxmox. To boot the exported image in a separate VM, follow the
 [Proxmox console inspection steps](docs/proxmox-runbook.md#inspect-the-final-image-in-proxmox).
+
+## Boot and set up the image
+
+1. Find `build_dir.img` and `manifest.json` in the run's artifact directory.
+   Copy the image to Proxmox and verify its SHA-256 after transfer. Create a
+   new SeaBIOS VM, import the disk as `virtio0`, and attach a VirtIO network
+   interface to a network with IPv4 DHCP and internet access.
+2. Start the VM and open its VGA **Console**. Log in as `root` using the
+   generated password displayed at the login prompt, then choose a new root
+   password. Anyone who can view this console can use the initial credential.
+3. Confirm setup when prompted. The guest enables DHCP and DNS, downloads and
+   verifies the pinned lfs-ports archive, builds OpenSSH from that tree, and
+   reboots. If the workflow did not receive `ports_url` and `ports_sha256`,
+   enter an HTTPS archive URL and an independently obtained SHA-256 at the
+   console. There is no published archive URL configured by default. To retry
+   after an error, log in at the console and run `lfs-setup`.
+4. After reboot, read the hostname, IPv4 address, SSH host-key fingerprint,
+   and initial `lfs` password on the console. From your computer, connect with
+   `ssh lfs@<IPv4-address>`, verify the displayed fingerprint, and enter the
+   password. Run `passwd` to choose a new password. Use `su -` and the root
+   password set at the console when you need a root shell.
+
+For multiple interfaces, CA updates, the archive pin, and checkpoint recovery,
+see the [first-boot guide](docs/network-ready-image.md).
 
 ## Returning after a few months
 
