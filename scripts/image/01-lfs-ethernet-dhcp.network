@@ -1,0 +1,12 @@
+[Match]
+Type=ether
+Driver=virtio_net
+
+[Network]
+DHCP=ipv4
+
+[DHCPv4]
+UseRoutes=yes
+UseGateway=yes
+UseDNS=yes
+ClientIdentifier=mac

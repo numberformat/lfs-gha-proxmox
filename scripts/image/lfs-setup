@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/sbin
+state=/var/lib/lfs-image
+manifest=/usr/share/lfs-image/manifest.json
+[[ $(id -u) == 0 && $(tty) == /dev/tty1 ]] || {
+    echo 'Run lfs-setup as root on the VM VGA console (tty1).' >&2
+    exit 1
+}
+if [[ -e $state/setup-complete ]]; then
+    echo 'Setup is complete.'
+    exit 0
+fi
+if [[ ! -e $state/root-password-set ]]; then
+    echo 'Choose a replacement password for the local root account.'
+    passwd root
+    touch "$state/root-password-set"
+    rm -f /run/lfs-image/issue
+fi
+
+echo 'Setup will enable IPv4 DHCP and DNS, verify and install the pinned ports tree,'
+echo 'build OpenSSH, enable password login for a non-root SSH user, and reboot.'
+read -r -p 'Proceed? [y/N] ' answer
+if [[ $answer != y && $answer != Y ]]; then
+    echo 'Run lfs-setup from this console when ready.'
+    exit 0
+fi
+trap 'echo "Setup stopped. Inspect the error above, then run lfs-setup again from this console." >&2' ERR
+systemctl enable --now systemd-networkd.service systemd-resolved.service
+for ((attempt=0; attempt<45; attempt++)); do
+    route=$(ip -4 route show default)
+    [[ -n $route ]] && break
+    sleep 1
+done
+if [[ -z $route ]]; then
+    echo 'No IPv4 default route. Check the VirtIO NIC, bridge and DHCP server.' >&2
+    exit 1
+fi
+
+if [[ ! -f /usr/ports/.lfs-archive-pin.json ]]; then
+    if python3 -c 'import json,sys; sys.exit(not json.load(open(sys.argv[1])).get("ports"))' "$manifest"; then
+        lfs-ports-bootstrap
+    else
+        read -r -p 'Pinned archive HTTPS URL: ' url
+        read -r -p 'Independently supplied archive SHA-256: ' digest
+        lfs-ports-bootstrap --url "$url" --sha256 "$digest"
+    fi
+fi
+
+port=/usr/ports/security/openssh
+if [[ ! -e $state/openssh-installed ]]; then
+    if ! make -C "$port" verify; then
+        make -C "$port" fetch
+    fi
+    make -C "$port" install
+    touch "$state/openssh-installed"
+fi
+if ! getent passwd lfs >/dev/null; then
+    useradd -m -s /bin/bash lfs
+elif [[ ! -e $state/ssh-account-created ]]; then
+    echo 'The lfs account already exists. Resolve the account conflict before retrying.' >&2
+    exit 1
+fi
+touch "$state/ssh-account-created"
+
+cat > /etc/ssh/sshd_config <<'CONFIG'
+PermitRootLogin no
+AllowUsers lfs
+PasswordAuthentication yes
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+PubkeyAuthentication yes
+UsePAM no
+AllowTcpForwarding no
+X11Forwarding no
+Subsystem sftp internal-sftp
+CONFIG
+chmod 600 /etc/ssh/sshd_config
+ssh-keygen -A
+/usr/sbin/sshd -t
+systemctl enable sshd.service
+touch "$state/setup-complete"
+systemctl reboot

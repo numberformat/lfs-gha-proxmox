@@ -13,6 +13,15 @@ on:
         type: string
         default: ''
 
+      ports_url:
+        description: 'Optional pinned lfs-ports HTTPS archive URL'
+        type: string
+        default: ''
+      ports_sha256:
+        description: 'Independent SHA-256 of the archive (required with ports_url)'
+        type: string
+        default: ''
+
 permissions:
   contents: read
 
@@ -30,6 +39,8 @@ jobs:
       LFS_PROXMOX_KEY_PATH: ${{ vars.LFS_PROXMOX_KEY_PATH }}
       LFS_PROXMOX_ARTIFACTS: ${{ vars.LFS_PROXMOX_ARTIFACTS }}
       BUILD_MODE: ${{ inputs.mode }}
+      LFS_PORTS_URL: ${{ inputs.ports_url }}
+      LFS_PORTS_SHA256: ${{ inputs.ports_sha256 }}
       LFS_COMPILE_JOBS: ${{ inputs.compile_jobs }}
     steps:
       - uses: actions/checkout@v7
@@ -39,7 +50,7 @@ jobs:
         run: |
           python3 -m venv scripts/proxmox/.venv
           scripts/proxmox/.venv/bin/pip install -r scripts/proxmox/requirements.txt
-      - name: Run the unchanged upstream stages on isolated VMs
+      - name: Build and test the LFS image on isolated VMs
         run: caffeinate -i scripts/proxmox/.venv/bin/python scripts/proxmox/run.py --mode "$BUILD_MODE"
       - name: Clean up this run after failure or cancellation
         if: always()

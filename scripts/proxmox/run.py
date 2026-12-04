@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mac/local-runner adapter for the unchanged upstream build stages."""
+"""Run the upstream build stages and final image customization on Proxmox."""
 import argparse
 import json
 import os
@@ -10,12 +10,20 @@ import shutil
 import subprocess
 import sys
 import time
+from urllib.parse import urlsplit
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 STAGES = ('part2', 'part3luser', 'part3shadow', 'part3gcc', 'part3remaining', 'part4')
 WORK = '/home/ubuntu/lfs-cicd'
+BOOT_TEST = 'test lfs boot'
+KERNEL_BUILD = 'make mk_BOOT'
+ENABLE_VIRTIO_NET = '''docker compose exec -T jhalfs bash -e -c '
+    source /vagrant/jhalfs/jhalfs.sh
+    bash /vagrant/scripts/image/enable-virtio-net.sh "$LFS"
+'
+'''
 # These steps manage the hosted runner or publish repository changes, not LFS.
 # The source workflow is never edited. Publishing needs separate authorization.
 PLATFORM_STEPS = {'increase runner disk space', 'git config', 'commit sbu report'}
@@ -96,6 +104,12 @@ def validate_workflow(workflow):
     jobs = workflow['jobs']
     if tuple(jobs) != STAGES:
         raise ValueError('upstream stages changed; review the adapter before building')
+    final_names = [step.get('name') for step in jobs['part4']['steps']]
+    anchors = (KERNEL_BUILD, 'install the lfs boot test dependencies',
+               BOOT_TEST, 'save jhalfs:part4 image')
+    if (any(final_names.count(name) != 1 for name in anchors)
+            or sorted(anchors, key=final_names.index) != list(anchors)):
+        raise ValueError('upstream final-stage kernel or boot test ordering changed')
     for stage, job in jobs.items():
         expected = None if stage == STAGES[0] else STAGES[STAGES.index(stage) - 1]
         if job.get('needs') != expected:
@@ -130,7 +144,17 @@ p.write_text(updated)
 PY""" % jobs
 
 
-def run_stage(client, stage, job, sha, destination, smoke=False, jobs=None):
+def ports_pin(url, digest):
+    if not url and not digest:
+        return None
+    parsed = urlsplit(url)
+    if (parsed.scheme != 'https' or not parsed.hostname or parsed.username is not None
+            or re.search(r'\s', url) or not re.fullmatch(r'[0-9a-fA-F]{64}', digest)):
+        raise ValueError('supply an HTTPS URL without user information and a 64-digit SHA-256')
+    return {'url': url, 'sha256': digest.lower()}
+
+
+def run_stage(client, stage, job, sha, destination, smoke=False, jobs=None, ports=None):
     failed = False
     created = False
     deferred = []
@@ -167,6 +191,10 @@ def run_stage(client, stage, job, sha, destination, smoke=False, jobs=None):
                 if 'run' in step:
                     script = expand(step['run'], sha)
                     env = {k: expand(v, sha) for k, v in step.get('env', {}).items()}
+                    if stage == 'part4' and name == KERNEL_BUILD:
+                        script = ENABLE_VIRTIO_NET + script
+                    if stage == 'part4' and name == BOOT_TEST:
+                        script = 'source scripts/image/upstream-boot-snapshot.sh\n' + script
                     client.call('exec', stage, script=script, env=env,
                                 timeout=int(step.get('timeout-minutes', 360)) * 60)
                 elif step['uses'].startswith('actions/checkout@'):
@@ -190,6 +218,14 @@ def run_stage(client, stage, job, sha, destination, smoke=False, jobs=None):
                         client.call('exec', stage, script='cp -- *SBU_DU*.report sbu.report', timeout=60)
                         name = 'sbu.report'
                     artifact(client, stage, name, destination / stage)
+                if stage == 'part4' and name == BOOT_TEST:
+                    pin = ports or {'url': '', 'sha256': ''}
+                    client.call('exec', stage, script='bash scripts/image/prepare-image.sh',
+                                env={'LFS_PORTS_URL': pin['url'], 'LFS_PORTS_SHA256': pin['sha256']},
+                                timeout=300)
+                    client.call('exec', stage,
+                                script='TERM=linux expect -f scripts/image/test-boot.exp build_dir.img',
+                                timeout=600)
             except (subprocess.CalledProcessError, ValueError, OSError) as exc:
                 failed = True
                 print(f'[{stage}] step failed: {exc}', file=sys.stderr, flush=True)
@@ -199,6 +235,7 @@ def run_stage(client, stage, job, sha, destination, smoke=False, jobs=None):
         for key, path in deferred:
             client.call('save', stage, key=key, path=path)
         if stage == 'part4':
+            artifact(client, stage, 'image-manifest.json', destination)
             artifact(client, stage, 'build_dir.img', destination)
     finally:
         if created:
@@ -217,6 +254,8 @@ def main():
     p.add_argument('--compile-jobs', type=compile_jobs,
                    default=os.getenv('LFS_COMPILE_JOBS') or None,
                    help='override jhalfs N_PARALLEL in the guest (default: upstream configuration)')
+    p.add_argument('--ports-url', default=os.getenv('LFS_PORTS_URL', ''))
+    p.add_argument('--ports-sha256', default=os.getenv('LFS_PORTS_SHA256', ''))
     p.add_argument('--run', default=f'{os.getenv("GITHUB_RUN_ID", str(int(time.time())))}-'
                    f'{os.getenv("GITHUB_RUN_ATTEMPT", "1")}')
     args = p.parse_args()
@@ -234,25 +273,47 @@ def main():
         for stage in stages:
             print(f'{stage}: {len(workflow["jobs"][stage]["steps"])} upstream steps; '
                   'fresh VM, isolation check, existing checkpoint boundaries, cleanup')
+            if stage == 'part4':
+                print('  Enable VirtIO networking, customize and boot-test the image before export')
         return
     # Refuse to silently build a different checkout from the one being reviewed.
     dirty = subprocess.check_output(['git', 'status', '--porcelain'], cwd=ROOT, text=True)
     if args.mode == 'build' and dirty:
         p.error('commit the reviewed adapter and checkout before building; local secrets must be ignored')
     client = Client(os.environ['LFS_PROXMOX_HOST'], os.environ['LFS_PROXMOX_KEY_PATH'], args.run)
-    client.call('health')
     sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     destination = (Path(os.getenv('LFS_PROXMOX_ARTIFACTS') or
         str(Path.home() / '.local/share/lfs-proxmox/artifacts')).expanduser().resolve()
         / args.run)
     destination.mkdir(mode=0o700, parents=True, exist_ok=True)
-    (destination / 'manifest.json').write_text(json.dumps(dict(
-        repository_commit=sha, run=args.run, stages=stages, compile_jobs=args.compile_jobs,
-        upstream_workflow=str(workflow_path.relative_to(ROOT))), indent=2) + '\n')
-    print(f'Compile jobs: {args.compile_jobs if args.compile_jobs is not None else "upstream default"}', flush=True)
+    manifest_path = destination / ('smoke-manifest.json' if args.mode == 'smoke' else 'manifest.json')
+    build_jobs = args.compile_jobs
+    try:
+        ports = ports_pin(args.ports_url, args.ports_sha256)
+        previous = json.loads(manifest_path.read_text()) if manifest_path.exists() else None
+        if previous and args.mode == 'build':
+            if previous['repository_commit'] != sha:
+                raise ValueError('resume must use the original repository commit')
+            if ports is not None and ports != previous.get('ports'):
+                raise ValueError('resume must use the original ports pin')
+            ports = previous.get('ports')
+            build_jobs = previous.get('compile_jobs')
+            if args.compile_jobs is not None and args.compile_jobs != build_jobs:
+                raise ValueError('resume must use the original compile jobs setting')
+    except ValueError as error:
+        p.error(str(error))
+    manifest = dict(repository_commit=sha, run=args.run, stages=stages,
+                    compile_jobs=build_jobs,
+                    upstream_workflow=str(workflow_path.relative_to(ROOT)), ports=ports)
+    client.call('health')
+    manifest_path.write_text(json.dumps(manifest, indent=2) + '\n')
+    print(f'Compile jobs: {build_jobs if build_jobs is not None else "upstream default"}', flush=True)
     for stage in stages:
         run_stage(client, stage, workflow['jobs'][stage], sha, destination,
-                  smoke=args.mode == 'smoke', jobs=args.compile_jobs)
+                  smoke=args.mode == 'smoke', jobs=build_jobs, ports=ports)
+        if stage == 'part4' and args.mode == 'build':
+            manifest.update(json.loads((destination / 'image-manifest.json').read_text()))
+            manifest_path.write_text(json.dumps(manifest, indent=2) + '\n')
         if args.mode == 'smoke':
             break
     print(f'Artifacts: {destination}', flush=True)
