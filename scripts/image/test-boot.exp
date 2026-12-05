@@ -29,7 +29,7 @@ set image [lindex $argv 0]
 spawn qemu-system-x86_64 -display curses -m 512M -smp 1 -snapshot \
     -drive file=$image,format=raw,if=virtio -machine pc,accel=tcg \
     -nic user,model=virtio-net-pci -no-reboot
-set line [await {Password: [0-9a-f]{32}} {first-boot root credential}]
+set line [await {Password: [A-Za-z0-9]{5}} {first-boot root credential}]
 set password [lindex $line 1]
 await {login:} {local login}
 send "root\n"

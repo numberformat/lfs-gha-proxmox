@@ -7,7 +7,7 @@ umask 077
 # agetty reads this boot-local banner immediately before its login prompt.
 exec > /run/lfs-image/issue
 if [[ ! -e $state/root-password-set ]]; then
-    password=$(openssl rand -hex 16)
+    password=$(python3 -c 'import secrets, string; print("".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(5)))')
     printf 'root:%s\n' "$password" | chpasswd
     printf '\nFirst login on this console\nUsername: root\nPassword: %s\n' "$password"
     printf 'Use this password at the login prompt. You will choose a replacement after login.\n'
