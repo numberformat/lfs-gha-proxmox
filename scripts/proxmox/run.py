@@ -155,6 +155,14 @@ def ports_pin(url, digest):
     return {'url': url, 'sha256': digest.lower()}
 
 
+def default_ports_pin():
+    pin = json.loads((ROOT / 'scripts/image/ports-pin.json').read_text())
+    result = ports_pin(pin.get('url', ''), pin.get('sha256', ''))
+    if result is None:
+        raise ValueError('default ports archive pin is empty')
+    return result
+
+
 def read_public_key(path):
     path = Path(path).expanduser()
     if not path.is_file():
@@ -341,6 +349,8 @@ def main():
             build_jobs = previous.get('compile_jobs')
             if args.compile_jobs is not None and args.compile_jobs != build_jobs:
                 raise ValueError('resume must use the original compile jobs setting')
+        elif ports is None:
+            ports = default_ports_pin()
     except ValueError as error:
         p.error(str(error))
     manifest = dict(repository_commit=sha, run=args.run, stages=stages,

@@ -2,10 +2,11 @@
 
 Run **linux-proxmox** in **build** mode on the configured runner. Supply
 `ports_url` and `ports_sha256` together if you have an independently verified
-release pin. The local adapter accepts the same pair as `--ports-url` and
-`--ports-sha256`, or as `LFS_PORTS_URL` and `LFS_PORTS_SHA256`. Use a public
-HTTPS URL without credentials or secret query parameters. Leave both values
-blank to enter the pin on the guest console. There is no built-in ports URL.
+release pin to override the checked-in default. The local adapter accepts the
+same pair as `--ports-url` and `--ports-sha256`, or as `LFS_PORTS_URL` and
+`LFS_PORTS_SHA256`. Use a public HTTPS URL without credentials or secret query
+parameters. When both values are blank, the build uses the immutable archive
+and SHA-256 recorded in `scripts/image/ports-pin.json`.
 The adapter reads `~/.ssh/id_ed25519.pub` from the Mac runner when present.
 Set `LFS_SSH_PUBLIC_KEY_PATH` as a GitHub repository variable, or pass
 `--ssh-public-key` to the local adapter, to select a different public key.
@@ -109,10 +110,11 @@ and an existing image copy. Its QEMU CPU model was set to `max` to support the
 existing image's GMP library. A full new Proxmox workflow run and its
 APT-sourced CA provisioning remain unverified.
 
-The experimental `ports/` directory in this checkout contains the OpenSSH
-recipe. It is not a published release. Once `numberformat/lfs-ports` is
-published, use an immutable HTTPS archive and an independently verified
-SHA-256 as the build inputs. The Git SSH clone address alone is not an archive
+The `ports/` directory in this checkout contains the OpenSSH recipe. The
+default pin refers to an immutable commit archive in `numberformat/lfs-ports`.
+To update it, review the port commit, download its HTTPS archive, compare its
+contents with that commit, and independently record the archive SHA-256 in
+`scripts/image/ports-pin.json`. The Git SSH clone address is not an archive
 input.
 
 For a long-running local integration command, use

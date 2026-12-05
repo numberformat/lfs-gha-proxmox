@@ -14,11 +14,11 @@ on:
         default: ''
 
       ports_url:
-        description: 'Optional pinned lfs-ports HTTPS archive URL'
+        description: 'Optional override for the default pinned lfs-ports archive URL'
         type: string
         default: ''
       ports_sha256:
-        description: 'Independent SHA-256 of the archive (required with ports_url)'
+        description: 'SHA-256 of the override archive (required with ports_url)'
         type: string
         default: ''
 

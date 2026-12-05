@@ -172,6 +172,11 @@ class AdapterTests(unittest.TestCase):
         self.assertNotIn('must-not-run', scripts)
         self.assertEqual(client.call.call_args_list[-1].args, ('destroy', 'part2'))
 
+    def test_default_ports_pin_is_valid_and_commit_specific(self):
+        pin = adapter.default_ports_pin()
+        self.assertRegex(pin['url'], r'^https://github\.com/numberformat/lfs-ports/archive/[0-9a-f]{40}\.tar\.gz$')
+        self.assertRegex(pin['sha256'], r'^[0-9a-f]{64}$')
+
     def test_read_ssh_public_key_and_reject_private_key(self):
         with tempfile.TemporaryDirectory() as temp:
             key = Path(temp) / 'id_ed25519'
