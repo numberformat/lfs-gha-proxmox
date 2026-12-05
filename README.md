@@ -8,6 +8,9 @@ privileged Docker build, save checkpoints, and test the final image with QEMU.
 The Mac needs the runner and SSH tools. Docker, Compose, QEMU, and Expect are
 installed in the Proxmox builder template.
 
+The image builds OpenSSH during first-boot setup using a pinned ports tree from
+the companion [lfs-ports project](https://github.com/numberformat/lfs-ports).
+
 **Keep the finished image:** The Proxmox workflow exports `build_dir.img` to
 the Mac runner, where you can copy it or import it into a VM. By default, it is
 saved under `~/.local/share/lfs-proxmox/artifacts/RUN_ID-ATTEMPT/`; see
