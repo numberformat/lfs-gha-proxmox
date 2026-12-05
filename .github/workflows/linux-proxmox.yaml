@@ -14,11 +14,11 @@ on:
         default: ''
 
       ports_url:
-        description: 'Optional pinned lfs-ports HTTPS archive URL'
+        description: 'Optional override for the default pinned lfs-ports archive URL'
         type: string
         default: ''
       ports_sha256:
-        description: 'Independent SHA-256 of the archive (required with ports_url)'
+        description: 'SHA-256 of the override archive (required with ports_url)'
         type: string
         default: ''
 
@@ -39,6 +39,7 @@ jobs:
       LFS_PROXMOX_KEY_PATH: ${{ vars.LFS_PROXMOX_KEY_PATH }}
       LFS_PROXMOX_ARTIFACTS: ${{ vars.LFS_PROXMOX_ARTIFACTS }}
       BUILD_MODE: ${{ inputs.mode }}
+      LFS_SSH_PUBLIC_KEY_PATH: ${{ vars.LFS_SSH_PUBLIC_KEY_PATH }}
       LFS_PORTS_URL: ${{ inputs.ports_url }}
       LFS_PORTS_SHA256: ${{ inputs.ports_sha256 }}
       LFS_COMPILE_JOBS: ${{ inputs.compile_jobs }}

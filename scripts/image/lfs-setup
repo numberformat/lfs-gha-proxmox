@@ -19,7 +19,7 @@ if [[ ! -e $state/root-password-set ]]; then
 fi
 
 echo 'Setup will enable IPv4 DHCP and DNS, verify and install the pinned ports tree,'
-echo 'build OpenSSH, enable password login for a non-root SSH user, and reboot.'
+echo 'build OpenSSH, configure a non-root SSH user, and reboot.'
 read -r -p 'Proceed? [y/N] ' answer
 if [[ $answer != y && $answer != Y ]]; then
     echo 'Run lfs-setup from this console when ready.'
@@ -63,6 +63,17 @@ elif [[ ! -e $state/ssh-account-created ]]; then
 fi
 touch "$state/ssh-account-created"
 
+key_file=$state/authorized_key.pub
+python3 - "$manifest" "$key_file" <<'PYKEY'
+import json
+from pathlib import Path
+import sys
+
+key = json.loads(Path(sys.argv[1]).read_text()).get('ssh_public_key')
+if key:
+    Path(sys.argv[2]).write_text(key['key'] + '\n')
+PYKEY
+
 cat > /etc/ssh/sshd_config <<'CONFIG'
 PermitRootLogin no
 AllowUsers lfs
@@ -75,6 +86,14 @@ AllowTcpForwarding no
 X11Forwarding no
 Subsystem sftp internal-sftp
 CONFIG
+if [[ -s $key_file ]]; then
+    # OpenSSH rejects public-key login for a locked shadow account.
+    openssl rand -hex 32 | { read -r password; printf 'lfs:%s\n' "$password" | chpasswd; }
+    install -d -o lfs -g lfs -m 700 /home/lfs/.ssh
+    install -o lfs -g lfs -m 600 "$key_file" /home/lfs/.ssh/authorized_keys
+    sed -i 's/^PasswordAuthentication yes$/PasswordAuthentication no/' /etc/ssh/sshd_config
+    echo 'AuthenticationMethods publickey' >> /etc/ssh/sshd_config
+fi
 chmod 600 /etc/ssh/sshd_config
 ssh-keygen -A
 /usr/sbin/sshd -t

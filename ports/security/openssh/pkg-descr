@@ -1,0 +1,8 @@
+Portable OpenSSH client and server for the LFS systemd base.
+
+The recipe follows the BLFS systemd OpenSSH instructions, with a pinned source
+archive. The initial port framework does not yet track installed files or
+manage upgrades and removal. Install only on a disposable or backed-up image.
+
+https://www.openssh.com/
+https://www.linuxfromscratch.org/blfs/view/systemd/postlfs/openssh.html

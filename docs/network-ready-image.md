@@ -2,12 +2,18 @@
 
 Run **linux-proxmox** in **build** mode on the configured runner. Supply
 `ports_url` and `ports_sha256` together if you have an independently verified
-release pin. The local adapter accepts the same pair as `--ports-url` and
-`--ports-sha256`, or as `LFS_PORTS_URL` and `LFS_PORTS_SHA256`. Use a public
-HTTPS URL without credentials or secret query parameters. Leave both values
-blank to enter the pin on the guest console. There is no built-in ports URL.
-Commit the reviewed source before invoking the adapter because it uploads a
-Git archive of the commit.
+release pin to override the checked-in default. The local adapter accepts the
+same pair as `--ports-url` and `--ports-sha256`, or as `LFS_PORTS_URL` and
+`LFS_PORTS_SHA256`. Use a public HTTPS URL without credentials or secret query
+parameters. When both values are blank, the build uses the immutable archive
+and SHA-256 recorded in `scripts/image/ports-pin.json`.
+The adapter reads `~/.ssh/id_ed25519.pub` from the Mac runner when present.
+Set `LFS_SSH_PUBLIC_KEY_PATH` as a GitHub repository variable, or pass
+`--ssh-public-key` to the local adapter, to select a different public key.
+Its public contents and fingerprint are recorded in the build manifest. The
+private key stays on the Mac. If no default public key is available, setup uses
+the generated-password path below. Commit the reviewed source before invoking
+the adapter because it uploads a Git archive of the commit.
 
 Import `build_dir.img` as the first VirtIO disk of a new SeaBIOS VM. Attach
 a **VirtIO** Ethernet NIC to a network that offers IPv4 DHCP and allows the
@@ -24,13 +30,13 @@ required HTTPS downloads. Open the Proxmox **Console** (VGA, guest tty1).
    fails, resolve the reported error and retry. A partial OpenSSH installation
    may require reconciling files before the port's conflict checks pass.
 3. After reboot, the console shows the hostname, IPv4 address, SSH command,
-   host-key fingerprint, and a generated initial password for user `lfs`.
-   Verify the fingerprint before accepting the server key, then log in using
-   the displayed password and change it with `passwd`. If you miss the
-   initial password or lose it, log in as root on the console and run
-   `passwd lfs`. Root SSH login is disabled. You can add your own public key
-   later and disable password authentication if desired. Use `su -` with
-   the root password you chose at the console when you need a root shell.
+   and host-key fingerprint. If a public key was supplied, connect as `lfs`
+   with its matching Mac private key and verify the host fingerprint. If no
+   key was supplied, the console displays an initial `lfs` password. Log in
+   using that password and change it with `passwd`. If you miss or lose the
+   initial password, log in as root on the console and run `passwd lfs`.
+   Root SSH login is disabled. Use `su -` with the root password you chose at
+   the console when you need a root shell.
 
 The image enables one DHCP client per matching VirtIO Ethernet NIC when
 you approve setup. It accepts routes and DNS advertised by the DHCP server.
@@ -103,6 +109,13 @@ The integration test used a local test CA in addition to the Mac trust bundle
 and an existing image copy. Its QEMU CPU model was set to `max` to support the
 existing image's GMP library. A full new Proxmox workflow run and its
 APT-sourced CA provisioning remain unverified.
+
+The `ports/` directory in this checkout contains the OpenSSH recipe. The
+default pin refers to an immutable commit archive in `numberformat/lfs-ports`.
+To update it, review the port commit, download its HTTPS archive, compare its
+contents with that commit, and independently record the archive SHA-256 in
+`scripts/image/ports-pin.json`. The Git SSH clone address is not an archive
+input.
 
 For a long-running local integration command, use
 `python3 tests/proxmox/monitor-command.py --log /tmp/lfs-test.log -- COMMAND`.

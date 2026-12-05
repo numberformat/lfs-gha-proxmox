@@ -1,0 +1,13 @@
+[Unit]
+Description=OpenSSH server
+After=network.target
+
+[Service]
+Type=simple
+ExecStartPre=/usr/bin/ssh-keygen -A
+ExecStartPre=/usr/sbin/sshd -t
+ExecStart=/usr/sbin/sshd -D -e
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

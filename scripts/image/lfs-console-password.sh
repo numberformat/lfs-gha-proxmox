@@ -31,7 +31,9 @@ elif [[ -e $state/setup-complete ]]; then
         printf 'IPv4: %s   Connect: ssh lfs@%s\n' "$address" "$address"
     done <<< "$addresses"
     ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
-    if [[ ! -e $state/ssh-password-shown ]]; then
+    if [[ -s $state/authorized_key.pub ]]; then
+        printf 'SSH username: lfs (use the public key supplied at image build time)\n'
+    elif [[ ! -e $state/ssh-password-shown ]]; then
         password=$(openssl rand -hex 16)
         printf 'lfs:%s\n' "$password" | chpasswd
         printf 'SSH username: lfs\nInitial SSH password: %s\n' "$password"
