@@ -172,6 +172,25 @@ class AdapterTests(unittest.TestCase):
         self.assertNotIn('must-not-run', scripts)
         self.assertEqual(client.call.call_args_list[-1].args, ('destroy', 'part2'))
 
+    def test_read_ssh_public_key_and_reject_private_key(self):
+        with tempfile.TemporaryDirectory() as temp:
+            key = Path(temp) / 'id_ed25519'
+            subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(key)],
+                           check=True)
+            public_key = adapter.read_public_key(str(key) + '.pub')
+            self.assertTrue(public_key['key'].startswith('ssh-ed25519 '))
+            self.assertTrue(public_key['fingerprint'].startswith('SHA256:'))
+            with self.assertRaisesRegex(ValueError, 'exactly one public key'):
+                adapter.read_public_key(key)
+
+    def test_boot_dependencies_wait_for_package_lock(self):
+        command = 'sudo apt-get install -y --no-install-recommends qemu-system expect'
+        script = adapter.wait_for_apt_lock('sudo apt-get update\n' + command)
+        self.assertIn('sudo apt-get -o DPkg::Lock::Timeout=600 install', script)
+        self.assertIn('sudo apt-get update', script)
+        with self.assertRaises(ValueError):
+            adapter.wait_for_apt_lock('sudo apt-get install another-package')
+
     def test_final_boot_gates_checkpoints_and_export(self):
         job = dict(steps=[
             dict(name=adapter.BOOT_TEST, run='upstream-boot-test'),
@@ -194,12 +213,18 @@ class AdapterTests(unittest.TestCase):
                         adapter.run_stage(client, 'part4', job, 'a' * 40, Path(temp))
                     export.assert_not_called()
                 else:
-                    adapter.run_stage(client, 'part4', job, 'a' * 40, Path(temp))
+                    adapter.run_stage(client, 'part4', job, 'a' * 40, Path(temp),
+                                      ssh_key={'key': 'ssh-ed25519 TEST', 'fingerprint': 'SHA256:TEST'})
                     self.assertEqual([c.args[2] for c in export.call_args_list],
                                      ['image-manifest.json', 'build_dir.img'])
             scripts = [c.kwargs['script'] for c in client.call.call_args_list if c.args[0] == 'exec']
             self.assertIn('upstream-boot-test', scripts[0])
             self.assertIn('prepare-image.sh', scripts[1])
+            if not fails:
+                prepare = next(c for c in client.call.call_args_list
+                               if 'prepare-image.sh' in c.kwargs.get('script', ''))
+                self.assertEqual(prepare.kwargs['env']['LFS_SSH_PUBLIC_KEY'], 'ssh-ed25519 TEST')
+                self.assertEqual(prepare.kwargs['env']['LFS_SSH_KEY_FINGERPRINT'], 'SHA256:TEST')
             self.assertIn('test-boot.exp', scripts[2])
             self.assertEqual(any(c.args[0] == 'save' for c in client.call.call_args_list), not fails)
 

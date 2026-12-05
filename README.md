@@ -172,11 +172,13 @@ Proxmox. To boot the exported image in a separate VM, follow the
    enter an HTTPS archive URL and an independently obtained SHA-256 at the
    console. There is no published archive URL configured by default. To retry
    after an error, log in at the console and run `lfs-setup`.
-4. After reboot, read the hostname, IPv4 address, SSH host-key fingerprint,
-   and initial `lfs` password on the console. From your computer, connect with
-   `ssh lfs@<IPv4-address>`, verify the displayed fingerprint, and enter the
-   password. Run `passwd` to choose a new password. Use `su -` and the root
-   password set at the console when you need a root shell.
+4. After reboot, read the hostname, IPv4 address and SSH host-key fingerprint
+   on the console. From the Mac runner, connect with `ssh lfs@<IPv4-address>`
+   and verify the displayed fingerprint. When the build has access to
+   `~/.ssh/id_ed25519.pub`, the guest authorizes that public key automatically.
+   If no public key was supplied, use the initial password shown on the console
+   and change it with `passwd`. Use `su -` and the root password set at the
+   console when you need a root shell.
 
 For multiple interfaces, CA updates, the archive pin, and checkpoint recovery,
 see the [first-boot guide](docs/network-ready-image.md).

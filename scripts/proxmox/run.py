@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 STAGES = ('part2', 'part3luser', 'part3shadow', 'part3gcc', 'part3remaining', 'part4')
 WORK = '/home/ubuntu/lfs-cicd'
 BOOT_TEST = 'test lfs boot'
+BOOT_DEPENDENCIES = 'install the lfs boot test dependencies'
 KERNEL_BUILD = 'make mk_BOOT'
 ENABLE_VIRTIO_NET = '''docker compose exec -T jhalfs bash -e -c '
     source /vagrant/jhalfs/jhalfs.sh
@@ -105,7 +106,7 @@ def validate_workflow(workflow):
     if tuple(jobs) != STAGES:
         raise ValueError('upstream stages changed; review the adapter before building')
     final_names = [step.get('name') for step in jobs['part4']['steps']]
-    anchors = (KERNEL_BUILD, 'install the lfs boot test dependencies',
+    anchors = (KERNEL_BUILD, BOOT_DEPENDENCIES,
                BOOT_TEST, 'save jhalfs:part4 image')
     if (any(final_names.count(name) != 1 for name in anchors)
             or sorted(anchors, key=final_names.index) != list(anchors)):
@@ -154,7 +155,34 @@ def ports_pin(url, digest):
     return {'url': url, 'sha256': digest.lower()}
 
 
-def run_stage(client, stage, job, sha, destination, smoke=False, jobs=None, ports=None):
+def read_public_key(path):
+    path = Path(path).expanduser()
+    if not path.is_file():
+        raise ValueError(f'SSH public key not found: {path}')
+    lines = path.read_text().splitlines()
+    if len(lines) != 1 or len(lines[0]) > 8192:
+        raise ValueError('SSH public key must contain exactly one public key')
+    fields = lines[0].split()
+    if len(fields) < 2 or not (fields[0].startswith('ssh-') or fields[0].startswith('ecdsa-')):
+        raise ValueError('SSH key file must contain a public key without options')
+    try:
+        result = subprocess.run(['ssh-keygen', '-lf', str(path)], check=True,
+                                capture_output=True, text=True)
+        fingerprint = result.stdout.split()[1]
+    except (subprocess.CalledProcessError, IndexError) as error:
+        raise ValueError('invalid SSH public key') from error
+    return {'key': lines[0], 'fingerprint': fingerprint}
+
+
+def wait_for_apt_lock(script):
+    command = 'sudo apt-get install -y --no-install-recommends qemu-system expect'
+    if script.count(command) != 1:
+        raise ValueError('upstream boot dependency installation changed')
+    return script.replace(command, 'sudo apt-get -o DPkg::Lock::Timeout=600 install -y '
+                          '--no-install-recommends qemu-system expect')
+
+
+def run_stage(client, stage, job, sha, destination, smoke=False, jobs=None, ports=None, ssh_key=None):
     failed = False
     created = False
     deferred = []
@@ -193,6 +221,8 @@ def run_stage(client, stage, job, sha, destination, smoke=False, jobs=None, port
                     env = {k: expand(v, sha) for k, v in step.get('env', {}).items()}
                     if stage == 'part4' and name == KERNEL_BUILD:
                         script = ENABLE_VIRTIO_NET + script
+                    if stage == 'part4' and name == BOOT_DEPENDENCIES:
+                        script = wait_for_apt_lock(script)
                     if stage == 'part4' and name == BOOT_TEST:
                         script = 'source scripts/image/upstream-boot-snapshot.sh\n' + script
                     client.call('exec', stage, script=script, env=env,
@@ -221,7 +251,9 @@ def run_stage(client, stage, job, sha, destination, smoke=False, jobs=None, port
                 if stage == 'part4' and name == BOOT_TEST:
                     pin = ports or {'url': '', 'sha256': ''}
                     client.call('exec', stage, script='bash scripts/image/prepare-image.sh',
-                                env={'LFS_PORTS_URL': pin['url'], 'LFS_PORTS_SHA256': pin['sha256']},
+                                env={'LFS_PORTS_URL': pin['url'], 'LFS_PORTS_SHA256': pin['sha256'],
+                                     'LFS_SSH_PUBLIC_KEY': (ssh_key or {}).get('key', ''),
+                                     'LFS_SSH_KEY_FINGERPRINT': (ssh_key or {}).get('fingerprint', '')},
                                 timeout=300)
                     client.call('exec', stage,
                                 script='TERM=linux expect -f scripts/image/test-boot.exp build_dir.img',
@@ -254,6 +286,8 @@ def main():
     p.add_argument('--compile-jobs', type=compile_jobs,
                    default=os.getenv('LFS_COMPILE_JOBS') or None,
                    help='override jhalfs N_PARALLEL in the guest (default: upstream configuration)')
+    p.add_argument('--ssh-public-key', default=os.getenv('LFS_SSH_PUBLIC_KEY_PATH') or None,
+                   help='public key to authorize for the LFS SSH user')
     p.add_argument('--ports-url', default=os.getenv('LFS_PORTS_URL', ''))
     p.add_argument('--ports-sha256', default=os.getenv('LFS_PORTS_SHA256', ''))
     p.add_argument('--run', default=f'{os.getenv("GITHUB_RUN_ID", str(int(time.time())))}-'
@@ -290,6 +324,9 @@ def main():
     build_jobs = args.compile_jobs
     try:
         ports = ports_pin(args.ports_url, args.ports_sha256)
+        default_key = Path.home() / '.ssh/id_ed25519.pub'
+        key_path = args.ssh_public_key or (str(default_key) if default_key.is_file() else None)
+        ssh_key = read_public_key(key_path) if key_path and args.mode == 'build' else None
         previous = json.loads(manifest_path.read_text()) if manifest_path.exists() else None
         if previous and args.mode == 'build':
             if previous['repository_commit'] != sha:
@@ -297,6 +334,10 @@ def main():
             if ports is not None and ports != previous.get('ports'):
                 raise ValueError('resume must use the original ports pin')
             ports = previous.get('ports')
+            previous_key = previous.get('ssh_public_key')
+            if args.ssh_public_key and ssh_key != previous_key:
+                raise ValueError('resume must use the original SSH public key')
+            ssh_key = previous_key
             build_jobs = previous.get('compile_jobs')
             if args.compile_jobs is not None and args.compile_jobs != build_jobs:
                 raise ValueError('resume must use the original compile jobs setting')
@@ -304,13 +345,14 @@ def main():
         p.error(str(error))
     manifest = dict(repository_commit=sha, run=args.run, stages=stages,
                     compile_jobs=build_jobs,
-                    upstream_workflow=str(workflow_path.relative_to(ROOT)), ports=ports)
+                    upstream_workflow=str(workflow_path.relative_to(ROOT)), ports=ports,
+                    ssh_public_key=ssh_key)
     client.call('health')
     manifest_path.write_text(json.dumps(manifest, indent=2) + '\n')
     print(f'Compile jobs: {build_jobs if build_jobs is not None else "upstream default"}', flush=True)
     for stage in stages:
         run_stage(client, stage, workflow['jobs'][stage], sha, destination,
-                  smoke=args.mode == 'smoke', jobs=build_jobs, ports=ports)
+                  smoke=args.mode == 'smoke', jobs=build_jobs, ports=ports, ssh_key=ssh_key)
         if stage == 'part4' and args.mode == 'build':
             manifest.update(json.loads((destination / 'image-manifest.json').read_text()))
             manifest_path.write_text(json.dumps(manifest, indent=2) + '\n')

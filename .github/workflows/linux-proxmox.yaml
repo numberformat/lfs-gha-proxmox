@@ -39,6 +39,7 @@ jobs:
       LFS_PROXMOX_KEY_PATH: ${{ vars.LFS_PROXMOX_KEY_PATH }}
       LFS_PROXMOX_ARTIFACTS: ${{ vars.LFS_PROXMOX_ARTIFACTS }}
       BUILD_MODE: ${{ inputs.mode }}
+      LFS_SSH_PUBLIC_KEY_PATH: ${{ vars.LFS_SSH_PUBLIC_KEY_PATH }}
       LFS_PORTS_URL: ${{ inputs.ports_url }}
       LFS_PORTS_SHA256: ${{ inputs.ports_sha256 }}
       LFS_COMPILE_JOBS: ${{ inputs.compile_jobs }}

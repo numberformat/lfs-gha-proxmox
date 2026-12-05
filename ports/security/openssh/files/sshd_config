@@ -1,0 +1,9 @@
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+PubkeyAuthentication yes
+AuthenticationMethods publickey
+AllowTcpForwarding no
+X11Forwarding no
+Subsystem sftp internal-sftp

@@ -36,6 +36,10 @@ manifest = {
         'sha256': hashlib.sha256(bundle.read_bytes()).hexdigest(),
     },
     'ports': {'url': url, 'sha256': os.environ['LFS_PORTS_SHA256']} if url else None,
+    'ssh_public_key': {
+        'key': os.environ['LFS_SSH_PUBLIC_KEY'],
+        'fingerprint': os.environ['LFS_SSH_KEY_FINGERPRINT'],
+    } if os.environ.get('LFS_SSH_PUBLIC_KEY') else None,
 }
 Path('image-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
 PY
